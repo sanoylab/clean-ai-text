@@ -1,0 +1,187 @@
+@model clean_ai_content.Models.TextAnalysisViewModel
+@{
+    ViewData["Title"] = "AI Text Cleaner";
+}
+
+<div class="app-container">
+    <div class="app-header">
+        <h1 class="app-title">Text Cleaner</h1>
+        <p class="app-subtitle">Detect and remove hidden characters, watermarks, and anomalies from AI-generated text</p>
+    </div>
+
+    <form method="post" asp-action="Analyze" id="analysisForm">
+        @if (Model.HasResult)
+        {
+            <div class="stats-bar">
+                <div class="stat-item">
+                    <span class="stat-label">Anomalies Found</span>
+                    <span class="stat-value @(Model.Result!.TotalAnomalies > 0 ? "warning" : "success")">
+                        @Model.Result.TotalAnomalies
+                    </span>
+                </div>
+                @if (Model.Result.TotalAnomalies > 0)
+                {
+                    @foreach (var category in Model.Result.CategoryCounts)
+                    {
+                        <div class="stat-item">
+                            <span class="category-badge" data-category="@category.Key">
+                                @category.Key: @category.Value
+                            </span>
+                        </div>
+                    }
+                }
+            </div>
+        }
+
+        <div class="editor-grid">
+            <div class="editor-panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">Input</h2>
+                    <div class="panel-meta">
+                        <span id="charCount">0</span> <span style="color: var(--text-tertiary);">chars</span>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <textarea 
+                        asp-for="InputText" 
+                        class="text-area" 
+                        placeholder="Paste your AI-generated text here to analyze and clean..."
+                        id="inputTextarea"
+                        required></textarea>
+                </div>
+                <div class="panel-footer">
+                    <button type="submit" class="btn-primary">
+                        <span>Analyze & Clean</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="editor-panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">Cleaned Output</h2>
+                    @if (Model.HasResult)
+                    {
+                        <div class="panel-actions">
+                            <button type="button" class="btn-icon" id="copyButton" title="Copy to clipboard">
+                                <span>📋</span>
+                            </button>
+                            <button type="button" class="btn-icon" id="downloadButton" title="Download as text file">
+                                <span>💾</span>
+                            </button>
+                        </div>
+                    }
+                </div>
+                <div class="panel-body">
+                    @if (Model.HasResult)
+                    {
+                        <div class="text-display" id="cleanedText">@Model.Result!.CleanedText</div>
+                    }
+                    else
+                    {
+                        <div class="text-display placeholder">
+                            Cleaned text will appear here after analysis
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        @if (Model.HasResult && Model.Result!.TotalAnomalies > 0)
+        {
+            <div class="anomalies-section">
+                <div class="anomalies-header" onclick="toggleAnomalies()">
+                    <h3 class="anomalies-title">Detected Anomalies</h3>
+                    <span class="toggle-icon" id="toggleIcon">▼</span>
+                </div>
+                <div class="anomalies-content" id="anomaliesContent">
+                    <div class="highlighted-text" id="highlightedText">
+                        @{
+                            var text = Model.Result.OriginalText;
+                            var anomalies = Model.Result.Anomalies.OrderByDescending(a => a.Position).ToList();
+                            var parts = new System.Collections.Generic.List<(int start, int length, bool isAnomaly, DetectedAnomaly? anomaly)>();
+                            var anomalyPositions = anomalies.ToDictionary(a => a.Position);
+                            
+                            int currentPos = 0;
+                            while (currentPos < text.Length)
+                            {
+                                if (anomalyPositions.ContainsKey(currentPos))
+                                {
+                                    var anomaly = anomalyPositions[currentPos]!;
+                                    parts.Add((currentPos, 1, true, anomaly));
+                                    currentPos++;
+                                }
+                                else
+                                {
+                                    int nextAnomalyPos = text.Length;
+                                    foreach (var pos in anomalyPositions.Keys)
+                                    {
+                                        if (pos > currentPos && pos < nextAnomalyPos)
+                                            nextAnomalyPos = pos;
+                                    }
+                                    int length = nextAnomalyPos - currentPos;
+                                    parts.Add((currentPos, length, false, null));
+                                    currentPos = nextAnomalyPos;
+                                }
+                            }
+                        }
+                        @foreach (var part in parts)
+                        {
+                            if (part.isAnomaly && part.anomaly != null)
+                            {
+                                var categoryClass = GetCategoryClass(part.anomaly.Category);
+                                var title = $"{part.anomaly.Description} ({part.anomaly.UnicodeCode})";
+                                var charText = part.anomaly.Character.ToString();
+                                <span class="highlight @categoryClass" title="@title" data-bs-toggle="tooltip">@charText</span>
+                            }
+                            else
+                            {
+                                @Html.Raw(System.Net.WebUtility.HtmlEncode(text.Substring(part.start, part.length)))
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </form>
+</div>
+
+@functions {
+    private string GetCategoryClass(string category)
+    {
+        return category switch
+        {
+            "Zero-Width" => "highlight-zero-width",
+            "Unusual Whitespace" => "highlight-whitespace",
+            "Homoglyph" => "highlight-homoglyph",
+            "Control Character" => "highlight-control",
+            "Invisible Mark" => "highlight-invisible",
+            "Combining Character" => "highlight-combining",
+            "Extended ASCII" => "highlight-default",
+            "Non-Standard Unicode" => "highlight-default",
+            "Format Character" => "highlight-default",
+            "Private Use Character" => "highlight-default",
+            "Surrogate Character" => "highlight-default",
+            _ => "highlight-default"
+        };
+    }
+}
+
+@section Scripts {
+    <script>
+        const cleanedText = @Html.Raw(Json.Serialize(Model.Result?.CleanedText ?? ""));
+        
+        function toggleAnomalies() {
+            const content = document.getElementById('anomaliesContent');
+            const icon = document.getElementById('toggleIcon');
+            if (content.classList.contains('open')) {
+                content.classList.remove('open');
+                icon.textContent = '▼';
+                icon.style.transform = 'rotate(0deg)';
+            } else {
+                content.classList.add('open');
+                icon.textContent = '▲';
+                icon.style.transform = 'rotate(180deg)';
+            }
+        }
+    </script>
+}
